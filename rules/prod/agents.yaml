@@ -29,6 +29,8 @@ agents:
     name: "Sofia Liendo L."
     bot_user_id: 22
     revive_team_id: 4
+    handoff_team_id: 1
+    close_prompt: "prompts/force-close-handoff-livechat.md"
     prefixes:
       chat: "Pensando un poco mejor lo comentado..."
       email: "Para ser mas precisos, o con otro punto de vista"
@@ -38,6 +40,8 @@ agents:
     name: "Sofia Liendo W. (WhatsApp)"
     bot_user_id: 23
     revive_team_id: 4
+    handoff_team_id: 1
+    close_prompt: "prompts/force-close-handoff-whatsapp.md"
     prefixes:
       chat: "Pensando un poco mejor lo comentado..."
       email: "Para ser mas precisos, o con otro punto de vista"
@@ -47,6 +51,8 @@ agents:
     name: "Asistente de IA de Koiosoft"
     bot_user_id: 24
     revive_team_id: 4
+    handoff_team_id: 1
+    close_prompt: "prompts/force-close-handoff-email.md"
     prefixes:
       chat: "Pensando un poco mejor lo comentado..."
       email: "Para ser mas precisos, o con otro punto de vista"

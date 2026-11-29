@@ -57,6 +57,10 @@ class AgentRule:
     # users.id of the assistant (type 'ai_assistant'). A real handoff is recorded
     # with the bot itself as actor, which makes it recognizable from webhooks.
     bot_user_id: int | None = None
+    # Optional markdown prompt loaded from disk for deterministic max_turns close.
+    close_prompt: str | None = None
+    # Team to assign the conversation to when deterministic max_turns close fires.
+    handoff_team_id: int | None = None
 
     def prefix_for(self, channel: str | None) -> str | None:
         """Prefix for the channel, or None when undeclared (fail-closed)."""
@@ -268,6 +272,7 @@ def _load_agents(path: Path) -> dict[int, AgentRule]:
 
         revive_team_id = _positive_int(value.get("revive_team_id"), "revive_team_id")
         bot_user_id = _positive_int(value.get("bot_user_id"), "bot_user_id")
+        handoff_team_id = _positive_int(value.get("handoff_team_id"), "handoff_team_id")
 
         prefixes_raw = value.get("prefixes") or {}
         if not isinstance(prefixes_raw, dict):
@@ -289,9 +294,29 @@ def _load_agents(path: Path) -> dict[int, AgentRule]:
                 f"{path.name}: agent {assistant_id} is enabled but declares no prefixes"
             )
 
+        close_prompt: str | None = None
+        close_prompt_raw = value.get("close_prompt")
+        if close_prompt_raw is not None:
+            if not isinstance(close_prompt_raw, str) or not close_prompt_raw.strip():
+                raise RulesError(
+                    f"{path.name}: agent {assistant_id} close_prompt must be a non-empty path"
+                )
+            cp_path = path.parent / close_prompt_raw.strip()
+            if not cp_path.exists():
+                raise RulesError(
+                    f"{path.name}: agent {assistant_id} close_prompt not found at {cp_path}"
+                )
+            cp_text = cp_path.read_text(encoding="utf-8").strip()
+            if not cp_text:
+                raise RulesError(
+                    f"{path.name}: agent {assistant_id} close_prompt {cp_path} is empty"
+                )
+            close_prompt = cp_text
+
         agents[assistant_id] = AgentRule(
             assistant_id=assistant_id, name=name, enabled=enabled, prefixes=prefixes,
             revive_team_id=revive_team_id, bot_user_id=bot_user_id,
+            close_prompt=close_prompt, handoff_team_id=handoff_team_id,
         )
     return agents
 

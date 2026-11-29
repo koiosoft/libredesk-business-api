@@ -147,3 +147,9 @@ for the ordered workflow (`scripts/git/` implements it:
 `sync_stable.sh` → `create_tag.sh` → push `main stable --follow-tags`). Only `stable`
 deploys. Before committing, scan the staged diff for secrets: **any hit stops the commit.**
 Credentials never enter the repository or a Kanboard comment.
+
+
+## Deterministic `max_turns` Close Prompts
+
+- Per-agent closing prompts live in `rules/<env>/prompts/force-close-handoff-{livechat,whatsapp,email}.md` and are referenced via `close_prompt` in `rules/<env>/agents.yaml`.
+- When `current_turn >= cfg.max_turns` (from LibreDesk DB), `EnforcementPipeline` skips JEV classification and rewrites the final turn using `close_prompt` without `revive-assistant`.

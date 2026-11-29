@@ -38,6 +38,30 @@ def _text_of(message: dict[str, Any]) -> str:
     return ""
 
 
+def _count_bot_turns(
+    messages: list[dict[str, Any]],
+    bot_user_id: int | None,
+    current_msg_uuid: str | None = None,
+) -> int:
+    """Count public bot replies, excluding JEV retries (`echo_id` starting with `jev-retry:`)."""
+    if bot_user_id is None:
+        return 0
+    count = 0
+    seen_current = False
+    for m in messages:
+        if m.get("sender_id") != bot_user_id or m.get("private"):
+            continue
+        echo_id = str(m.get("echo_id") or "")
+        if echo_id.startswith("jev-retry:"):
+            continue
+        count += 1
+        if current_msg_uuid and m.get("uuid") == current_msg_uuid:
+            seen_current = True
+    if current_msg_uuid and not seen_current:
+        count += 1
+    return count
+
+
 def _is_contact(message: dict[str, Any]) -> bool:
     return message.get("sender_type") == "contact" or (
         (message.get("author") or {}).get("type") in ("contact", "visitor")
@@ -142,97 +166,102 @@ class EnforcementPipeline:
             STATE.remember_open(conv)
 
         # --- State for JEV: customer + reply + recent history (O1). ---
-        messages = await self._libredesk.get_conversation_messages(conv)
+        messages = await self._libredesk.get_conversation_messages(conv, page_size=50)
         history = build_history(messages, exclude_uuid=msg_uuid)
         customer = pick_customer_message(history) or _text_of(
             next((m for m in reversed(messages)
                   if _is_contact(m) and not m.get("private")), {}))
-        # The assistant policy is the criterion JEV needs to decide what to
-        # improve against; it is read from the live assistant (cached) and sent
-        # whole (D1/G2: no character limit on policy fields).
         guard = getattr(cfg, "guardrails", "") or ""
-        policy = composer.build_policy_header(
-            getattr(cfg, "instructions", "") or "", guard,
-        )
-        # The judge resolves the same compliance material the policy points at
-        # (T3.4). Before a decision exists there is no single chosen option, so
-        # every id declared by any option travels: the set is small by design
-        # (snippets are few and hand-curated) and a stable block keeps the §9
-        # layout identical across events. Failures never block a classification
-        # (G4): an empty result simply omits the block.
-        state = composer.build_state_for_jev(
-            customer_message=customer, agent_message=agent_text,
-            history=history[:-1], policy=policy,
-            turn_structure=_extract_turn_structure(guard),
-            snippets=await self._snippet_block(self._rules.all_snippet_ids()),
+
+        # Deterministic max_turns close: evaluated BEFORE any handed_off check
+        # to avoid the race condition with LibreDesk's simultaneous handoffMaxTurns.
+        agent_rule = self._rules.agents.get(assistant_id)
+        max_turns = getattr(cfg, "max_turns", None)
+        bot_user_id = agent_rule.bot_user_id if agent_rule else None
+        current_turn = _count_bot_turns(messages, bot_user_id, current_msg_uuid=msg_uuid)
+        force_close = (
+            isinstance(max_turns, int)
+            and max_turns > 0
+            and current_turn >= max_turns
+            and agent_rule is not None
+            and bool(agent_rule.close_prompt)
         )
 
-        # Offer handoff-too-early only when a handoff was actually observed. Always
-        # presenting it invites JEV to prefer "hand the lead over" to a plain
-        # rewrite; measured 2026-11-12 that cost a real correction its revive.
-        criteria = dict(self._rules.options)
-        if not item.get("handed_off"):
-            criteria.pop("handoff-too-early", None)
-        min_conf, min_prob = self._settings.jev_thresholds
-        decision = await self._classifier.classify(
-            state, self._rules.question_instructions, criteria,
-            min_confidence=min_conf, min_probability=min_prob,
-        )
-        if not decision.should_act or decision.choice is None:
-            return {**base, "outcome": "skipped", "reason": decision.reason,
-                    "choice": decision.choice, "confidence": decision.confidence}
+        if force_close:
+            log.info(
+                "max_turns reached conv=%s turn=%s/%s; bypassing JEV classifier",
+                conv, current_turn, max_turns,
+            )
+            decision_choice = "force-close-handoff"
+            decision_confidence: float | None = 1.0
+            decision_cost_usd: float | None = 0.0
+            choices = [decision_choice]
+            action_text = agent_rule.close_prompt or ""
+            chosen_snippets = ""
+        else:
+            # The assistant policy is the criterion JEV needs to decide what to
+            # improve against; it is read from the live assistant (cached) and sent
+            # whole (D1/G2: no character limit on policy fields).
+            policy = composer.build_policy_header(
+                getattr(cfg, "instructions", "") or "", guard,
+            )
+            state = composer.build_state_for_jev(
+                customer_message=customer, agent_message=agent_text,
+                history=history[:-1], policy=policy,
+                turn_structure=_extract_turn_structure(guard),
+                snippets=await self._snippet_block(self._rules.all_snippet_ids()),
+            )
 
-        # --- Multi-action composition (opt-in: JEV_MULTI_ACTION, default false). --
-        # JEV's `probabilities` map covers every criterion (verified live against
-        # /api/alpha/decisions: keys == criteria keys, sums to 1). When enabled,
-        # secondary options are added in descending probability while the running
-        # mass stays below JEV_MULTI_PROB_CEILING (default 0.6): the moment the
-        # sum reaches it, no more are added ("un pelito mas" is allowed because
-        # the check runs BEFORE each addition, never after). `none` is always
-        # excluded: it means "publish nothing" and contradicts any action text.
-        choices = [decision.choice]
-        probs = decision.probabilities or {}
-        if self._settings.jev_multi_action and probs:
-            total = decision.probability
-            for prob, cand in sorted(((p, c) for c, p in probs.items()
-                                      if c != decision.choice and c != NONE_OPTION),
-                                     reverse=True):
-                if total >= self._settings.jev_multi_prob_ceiling:
-                    break
-                if self._rules.action_text(cand):      # must exist in YAML
-                    choices.append(cand)
-                    total += prob
-        # Texts are emitted ASCENDING by probability so the chosen option -- the
-        # strongest, and the one JEV actually picked -- lands LAST inside ACCION:
-        # precedence here is positional (G6), what the model reads last wins.
-        # (flag off -> choices is just [decision.choice], exactly one text). A
-        # secondary whose text is missing from YAML drops out; if the CHOSEN one
-        # is missing, fail-closed below. `choices` was built in descending order;
-        # reversed, the sequence reads weakest-first / strongest-last.
-        action_texts = []
-        snippet_ids: list[int] = []
-        for choice in reversed(choices):
-            text = self._rules.action_text(choice)
-            if not text:
-                continue
-            action_texts.append(text)
-            for sid in self._rules.snippet_ids(choice):
-                if sid not in snippet_ids:
-                    snippet_ids.append(sid)
-        action_text = "\n\n".join(action_texts)
-        if not action_text:
-            # Chosen action missing from the YAML: total fail-closed.
-            return {**base, "outcome": "ignored", "reason": f"action_missing:{decision.choice}"}
+            criteria = dict(self._rules.options)
+            if not item.get("handed_off"):
+                criteria.pop("handoff-too-early", None)
+            min_conf, min_prob = self._settings.jev_thresholds
+            decision = await self._classifier.classify(
+                state, self._rules.question_instructions, criteria,
+                min_confidence=min_conf, min_probability=min_prob,
+            )
+            if not decision.should_act or decision.choice is None:
+                return {**base, "outcome": "skipped", "reason": decision.reason,
+                        "choice": decision.choice, "confidence": decision.confidence}
 
-        # Snippets of every composed action reach the corrector (D2): the rules
-        # bind actions to compliance material, retrieval decides nothing.
-        chosen_snippets = await self._snippet_block(snippet_ids)
+            decision_choice = decision.choice
+            decision_confidence = decision.confidence
+            decision_cost_usd = decision.cost_usd
+            choices = [decision.choice]
+            probs = decision.probabilities or {}
+            if self._settings.jev_multi_action and probs:
+                total = decision.probability
+                for prob, cand in sorted(((p, c) for c, p in probs.items()
+                                          if c != decision.choice and c != NONE_OPTION),
+                                         reverse=True):
+                    if total >= self._settings.jev_multi_prob_ceiling:
+                        break
+                    if self._rules.action_text(cand):
+                        choices.append(cand)
+                        total += prob
+            action_texts = []
+            snippet_ids: list[int] = []
+            for choice in reversed(choices):
+                text = self._rules.action_text(choice)
+                if not text:
+                    continue
+                action_texts.append(text)
+                for sid in self._rules.snippet_ids(choice):
+                    if sid not in snippet_ids:
+                        snippet_ids.append(sid)
+            action_text = "\n\n".join(action_texts)
+            if not action_text:
+                return {**base, "outcome": "ignored", "reason": f"action_missing:{decision.choice}"}
+
+            chosen_snippets = await self._snippet_block(snippet_ids)
         # --- Per-conversation cap BEFORE spending generation. ---
-        if not STATE.take_correction_slot(
+        # Deterministic max_turns close must always fire even if JEV corrections
+        # already exhausted the per-conversation cap earlier in the chat.
+        if not force_close and not STATE.take_correction_slot(
             conv, self._settings.jev_max_corrections
         ):
             return {**base, "outcome": "skipped", "reason": "correction_limit_reached",
-                    "choice": decision.choice}
+                    "choice": decision_choice}
 
         # Multi-action is opt-in and experimental: when it fired, the extra mass
         # must be visible in the log to evaluate the feature offline (which
@@ -257,16 +286,29 @@ class EnforcementPipeline:
                 assistant_id=assistant_id,
             )
         else:
-            prompt = composer.compose_prompt(
-                action_text=action_text,
-                assistant_name=cfg.name,
-                instructions=cfg.instructions,
-                guardrails=cfg.guardrails,
-                customer_message=customer,
-                agent_message=agent_text,
-                history=history[:-1],
-                snippets=chosen_snippets,
-            )
+            if force_close:
+                history_lines = "\n".join(
+                    f"- {role}: {text}"
+                    for role, text in history[-16:]
+                )
+                prompt = (
+                    f"{action_text}\n\n"
+                    f"## Historial de la conversación\n{history_lines}\n\n"
+                    f"## Último mensaje del cliente\n{customer}\n\n"
+                    f"## Borrador original del turno 8\n{agent_text}\n\n"
+                    "Redacta únicamente el mensaje final de cierre para el cliente:"
+                )
+            else:
+                prompt = composer.compose_prompt(
+                    action_text=action_text,
+                    assistant_name=cfg.name,
+                    instructions=cfg.instructions,
+                    guardrails=cfg.guardrails,
+                    customer_message=customer,
+                    agent_message=agent_text,
+                    history=history[:-1],
+                    snippets=chosen_snippets,
+                )
             prompt_key = self._settings.jev_completion_prompt_key
             if not prompt_key:
                 # D8/G9: the variable is required in production; without it the
@@ -275,8 +317,29 @@ class EnforcementPipeline:
             generated = (await self._libredesk.complete(prompt_key, prompt)
                          if prompt_key else None)
         if not generated:
-            return {**base, "outcome": "failed", "reason": "generation_empty",
-                    "choice": decision.choice}
+            if force_close:
+                log.warning(
+                    "force_close generation_empty conv=%s; using deterministic fallback",
+                    conv,
+                )
+                ch_hint = normalize_channel(item.get("channel") or STATE.channel_for(conv))
+                if ch_hint == "email":
+                    generated = (
+                        "Estimado/a, nuestro Especialista Comercial tomará su caso para "
+                        "coordinar la sesión diagnóstica de 20 minutos con el Director de "
+                        "Tecnología. Puede agendar directamente en https://koiosoft.com/agenda.\n\n"
+                        "Atentamente,\nAsistente de IA de Koiosoft"
+                    )
+                else:
+                    generated = (
+                        "Nuestro Especialista Comercial tomará tu caso para coordinar la "
+                        "sesión diagnóstica de 20 minutos con nuestro Director de Tecnología. "
+                        "Puedes agendar directamente en https://koiosoft.com/agenda o dejarnos "
+                        "tus datos de contacto por aquí."
+                    )
+            else:
+                return {**base, "outcome": "failed", "reason": "generation_empty",
+                        "choice": decision_choice}
 
         safe_body = composer.strip_dangerous_template_syntax(generated)
 
@@ -301,7 +364,7 @@ class EnforcementPipeline:
         prefix = rule.prefix_for(channel) if rule else None
         if not prefix:
             return {**base, "outcome": "ignored", "reason": f"no_prefix_for_channel:{channel}",
-                    "choice": decision.choice}
+                    "choice": decision_choice}
 
         html_body = composer.with_prefix(prefix, safe_body)
 
@@ -319,29 +382,37 @@ class EnforcementPipeline:
         # bot with nothing to pick up and reset its turn budget in vain.
         summary_extra: dict[str, Any] = {}
         if result.ok:
-            post = self._rules.post_action(decision.choice)
-            if post == "revive-assistant":
-                # Reassign by TEAM (never by bare user id): the operator's
-                # automation rule watches team events and assigns the bot itself.
-                team = rule.revive_team_id if rule else None
-                if team:
-                    revived = await self._libredesk.assign_team(conv, team)
-                    if revived:
-                        STATE.clear_handoff(conv)
-                    summary_extra = {"revived_assistant": revived,
-                                     "revive_team_id": team}
-                else:
-                    log.warning("revive skipped: no revive_team_id configured for "
-                                "assistant %s", assistant_id)
-                    summary_extra = {"revived_assistant": False}
+            if force_close:
+                handoff_team = rule.handoff_team_id if rule else None
+                if handoff_team:
+                    handed = await self._libredesk.assign_team(conv, handoff_team)
+                    if handed:
+                        STATE.remember_handoff(conv, reason="max_turns")
+                    summary_extra = {"handed_off_to_team": handoff_team, "handoff_ok": handed}
+            else:
+                post = self._rules.post_action(decision_choice)
+                if post == "revive-assistant":
+                    # Reassign by TEAM (never by bare user id): the operator's
+                    # automation rule watches team events and assigns the bot itself.
+                    team = rule.revive_team_id if rule else None
+                    if team:
+                        revived = await self._libredesk.assign_team(conv, team)
+                        if revived:
+                            STATE.clear_handoff(conv)
+                        summary_extra = {"revived_assistant": revived,
+                                         "revive_team_id": team}
+                    else:
+                        log.warning("revive skipped: no revive_team_id configured for "
+                                    "assistant %s", assistant_id)
+                        summary_extra = {"revived_assistant": False}
         outcome = "corrected" if result.ok else "failed"
         log.info(
             "pipeline done outcome=%s conv=%s choice=%s conf=%.3f status=%s reason=%s",
-            outcome, conv, decision.choice, decision.confidence,
+            outcome, conv, decision_choice, decision_confidence,
             result.status, result.reason,
         )
-        return {**base, "outcome": outcome, "choice": decision.choice,
-                "confidence": decision.confidence, "cost_usd": decision.cost_usd,
+        return {**base, "outcome": outcome, "choice": decision_choice,
+                "confidence": decision_confidence, "cost_usd": decision_cost_usd,
                 "published_status": result.status, "reason": result.reason,
                 "new_message_uuid": result.message_uuid, **summary_extra}
 

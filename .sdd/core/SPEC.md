@@ -299,3 +299,11 @@ Open by decision, not oversight:
   filtered-search HTTP surface for it.
 - In-memory state forces a single worker. Horizontal scaling requires moving dedupe,
   channel cache, correction counters and handoff flags to Redis or a UNIQUE-backed table.
+
+
+## Deterministic `max_turns` Close (Added 2026-11-29)
+
+- **Turn counting (`app/jev/pipeline.py`):** `_count_bot_turns` counts public assistant messages (`sender_id == bot_user_id`, `private == False`) excluding `echo_id` prefixed with `jev-retry:`.
+- **Dynamic limit:** `max_turns` is read directly from LibreDesk's assistant record (`GET /api/v1/ai/assistants` → `cfg.max_turns`), never hardcoded.
+- **Bypass JEV & `handed_off`:** When `current_turn >= cfg.max_turns` and `agent_rule.close_prompt` is configured, the pipeline bypasses `hub.classifier`, ignores `handed_off` (avoiding the simultaneous `handoffMaxTurns` race condition), generates the closing message using the per-agent `.md` prompt (`rules/<env>/prompts/force-close-handoff-{livechat,whatsapp,email}.md` referenced via `close_prompt` in `agents.yaml`), and publishes without `revive-assistant`.
+- **Handoff tracking (`app/core/state.py`, `app/routers/hooks.py`):** Private notes containing `"reached its response limit"` record `handoff_reason = "max_turns"`, which `handle_assigned` (`conversation.assigned`) cross-references to log human/`Customers` handoffs caused by turn exhaustion.

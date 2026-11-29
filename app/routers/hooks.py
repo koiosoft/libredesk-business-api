@@ -135,8 +135,16 @@ async def handle_message_created(body: dict, ctx: dict[str, Any]) -> None:
 @on("conversation.assigned")
 async def handle_assigned(body: dict, ctx: dict[str, Any]) -> None:
     p = body.get("payload", {})
-    log.info("conversation.assigned uuid=%s to=%s",
-             p.get("conversation_uuid"), p.get("assigned_to"))
+    conv = p.get("conversation_uuid")
+    assigned_to = p.get("assigned_to")
+    reason = STATE.handoff_reason(conv)
+    if reason == "max_turns":
+        log.info(
+            "conversation.assigned uuid=%s to=%s reason=max_turns (human/Customers handoff)",
+            conv, assigned_to,
+        )
+    else:
+        log.info("conversation.assigned uuid=%s to=%s", conv, assigned_to)
 
 
 HANDOFF_NOTE_MARKERS = (
@@ -192,8 +200,10 @@ def _confirm_handoff_from_notes(hub, conversation_uuid: str, bot_users: set[int]
                 continue
             text = (m.get("text_content") or "").lower()
             if any(marker in text for marker in HANDOFF_NOTE_MARKERS):
-                STATE.remember_handoff(conversation_uuid)
-                log.info("ai handoff confirmed by note conv=%s", conversation_uuid)
+                reason = "max_turns" if "reached its response limit" in text else "generic"
+                STATE.remember_handoff(conversation_uuid, reason=reason)
+                log.info("ai handoff confirmed by note conv=%s reason=%s",
+                         conversation_uuid, reason)
                 return
 
     task = asyncio.create_task(_check())

@@ -1046,3 +1046,111 @@ async def test_unknown_conversation_pays_one_header_read_then_caches(rules):
     out2 = await pipe.run(item())
     assert out1["outcome"] == out2["outcome"] == "corrected"
     assert conv in STATE._open  # remembered open after the first read
+
+
+# --- Deterministic max_turns close & handoff tracking tests -----------------
+
+def test_count_bot_turns_ignores_jev_retries_and_private_notes():
+    from app.jev.pipeline import _count_bot_turns
+
+    msgs = [
+        {"uuid": "u1", "sender_id": 22, "private": False, "echo_id": ""},
+        {"uuid": "u2", "sender_id": 22, "private": False, "echo_id": "jev-retry:u1"},
+        {"uuid": "u3", "sender_id": 22, "private": True, "echo_id": ""},
+        {"uuid": "u4", "sender_id": 99, "private": False, "echo_id": ""},
+        {"uuid": "u5", "sender_id": 22, "private": False, "echo_id": "bot-2"},
+    ]
+    assert _count_bot_turns(msgs, bot_user_id=22, current_msg_uuid="u5") == 2
+    assert _count_bot_turns(msgs, bot_user_id=22, current_msg_uuid="u6") == 3
+
+
+@pytest.mark.asyncio
+async def test_max_turns_bypasses_jev_and_ignores_handed_off(tmp_path):
+    from types import SimpleNamespace
+    from app.core.rules import AgentRule, Rules
+    from app.jev.pipeline import EnforcementPipeline
+    from app.core.config import Settings
+
+    rules = Rules(
+        question_instructions="q",
+        options={"none": "none"},
+        agents={
+            2: AgentRule(
+                assistant_id=2, name="Sofia", enabled=True,
+                prefixes={"chat": "Cierre:"}, revive_team_id=4, bot_user_id=22,
+                close_prompt="Resumen y agenda https://koiosoft.com/agenda",
+            ),
+        },
+        rules_hash="h",
+        rules_version="test",
+        post_actions={},
+        option_snippets={},
+    )
+
+    class _FailClassifier:
+        async def classify(self, *args, **kwargs):
+            raise AssertionError("JEV classifier must be bypassed at max_turns")
+
+    class _FakeLibreDesk:
+        async def get_conversation(self, conv):
+            return {"status": "open", "inbox_channel": "livechat"}
+
+        async def get_snippets(self):
+            return []
+
+        async def get_assistant(self, assistant_id):
+            return SimpleNamespace(
+                id=assistant_id, name="Sofia", enabled=True, usable=True,
+                instructions="inst", guardrails="guard", max_turns=8,
+            )
+
+        async def get_conversation_messages(self, conv, **kwargs):
+            return [
+                {"uuid": f"m{i}", "sender_id": 22, "private": False, "echo_id": ""}
+                for i in range(8)
+            ]
+
+        async def first_prompt_key(self):
+            return "k"
+
+        async def complete(self, *args, **kwargs):
+            return "Resumen de cierre con https://koiosoft.com/agenda"
+
+        async def publish_correction(self, *args, **kwargs):
+            return SimpleNamespace(ok=True, reason="accepted", message_uuid="pub-1", status="sent")
+
+        async def assign_team(self, *args, **kwargs):
+            raise AssertionError("revive-assistant must NOT run on force-close")
+
+    pipeline = EnforcementPipeline(
+        rules=rules, settings=Settings(),
+        classifier=_FailClassifier(), libredesk=_FakeLibreDesk(),
+    )
+    res = await pipeline.run({
+        "conversation_uuid": "conv-max-8",
+        "message_uuid": "m7",
+        "assistant_id": 2,
+        "handed_off": True,
+        "channel": "chat",
+        "payload": {"text_content": "Mensaje original del turno 8", "sender_id": 22},
+    })
+    assert res["outcome"] == "corrected"
+    assert res["choice"] == "force-close-handoff"
+
+
+@pytest.mark.asyncio
+async def test_handoff_max_turns_and_assigned_cross_detection(caplog):
+    import logging
+    from app.core.state import STATE
+    from app.routers.hooks import handle_assigned
+
+    STATE.remember_handoff("conv-cross-1", reason="max_turns")
+    assert STATE.had_handoff("conv-cross-1") is True
+    assert STATE.handoff_reason("conv-cross-1") == "max_turns"
+
+    with caplog.at_level(logging.INFO, logger="hub-api.hooks"):
+        await handle_assigned(
+            {"payload": {"conversation_uuid": "conv-cross-1", "assigned_to": "Customers"}},
+            {},
+        )
+    assert "reason=max_turns" in caplog.text

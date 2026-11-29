@@ -61,9 +61,10 @@ class HubState:
         self._open: OrderedDict[str, bool] = OrderedDict()
         # conversation_uuid -> True once a resolved/closed status was observed.
         self._closed: OrderedDict[str, bool] = OrderedDict()
-        # conversation_uuid -> True once the assistant handed the conversation to a
-        # human. Observed from webhooks only; cleared by a successful revive.
-        self._handoffs: OrderedDict[str, bool] = OrderedDict()
+        # conversation_uuid -> reason ("max_turns" | "generic") once the assistant
+        # handed the conversation to a human. Observed from webhooks only; cleared
+        # by a successful revive.
+        self._handoffs: OrderedDict[str, str] = OrderedDict()
         # conversation_uuid -> published corrections.
         self._corrections: dict[str, int] = {}
 
@@ -141,12 +142,13 @@ class HubState:
 
 
 
-    def remember_handoff(self, conversation_uuid: str) -> None:
+    def remember_handoff(self, conversation_uuid: str, reason: str = "generic") -> None:
         """Mark that the AI agent gave this conversation up to a human."""
         if not conversation_uuid:
             return
         with self._lock:
-            self._handoffs[conversation_uuid] = True
+            self._handoffs[conversation_uuid] = reason or "generic"
+            self._handoffs.move_to_end(conversation_uuid)
             while len(self._handoffs) > CHANNELS_MAX:
                 self._handoffs.popitem(last=False)
 
@@ -154,7 +156,13 @@ class HubState:
         if not conversation_uuid:
             return False
         with self._lock:
-            return bool(self._handoffs.get(conversation_uuid))
+            return conversation_uuid in self._handoffs
+
+    def handoff_reason(self, conversation_uuid: str | None) -> str | None:
+        if not conversation_uuid:
+            return None
+        with self._lock:
+            return self._handoffs.get(conversation_uuid)
 
     def clear_handoff(self, conversation_uuid: str) -> None:
         """The bot is back in the conversation: forget the abandonment flag."""
