@@ -1154,3 +1154,10 @@ async def test_handoff_max_turns_and_assigned_cross_detection(caplog):
             {},
         )
     assert "reason=max_turns" in caplog.text
+
+
+def test_detect_language_en_and_es():
+    from app.jev.pipeline import _detect_language
+
+    assert _detect_language("Hello, we are looking for an AI solution for our team.") == "en"
+    assert _detect_language("Hola, estamos buscando una solución de IA para el equipo.") == "es"

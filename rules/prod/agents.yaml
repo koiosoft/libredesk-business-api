@@ -32,8 +32,8 @@ agents:
     handoff_team_id: 1
     close_prompt: "prompts/force-close-handoff-livechat.md"
     prefixes:
-      chat: "Pensando un poco mejor lo comentado..."
-      email: "Para ser mas precisos, o con otro punto de vista"
+      chat: "..."
+      email: "Retomando.."
 
   3:
     enabled: true
@@ -43,8 +43,8 @@ agents:
     handoff_team_id: 1
     close_prompt: "prompts/force-close-handoff-whatsapp.md"
     prefixes:
-      chat: "Pensando un poco mejor lo comentado..."
-      email: "Para ser mas precisos, o con otro punto de vista"
+      chat: "..."
+      email: "Retomando.."
 
   4:
     enabled: true
@@ -54,5 +54,5 @@ agents:
     handoff_team_id: 1
     close_prompt: "prompts/force-close-handoff-email.md"
     prefixes:
-      chat: "Pensando un poco mejor lo comentado..."
-      email: "Para ser mas precisos, o con otro punto de vista"
+      chat: "..."
+      email: "Retomando.."

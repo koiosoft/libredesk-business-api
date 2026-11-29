@@ -1,0 +1,45 @@
+es:
+  email:
+    prefix: "Considero que con la información revisada hasta ahora podemos llegar a una conclusión exploratoria:"
+    suffix: |
+      Le invitamos a agendar directamente una reunión en https://koiosoft.com/agenda.
+
+      Si tiene más preguntas o aclaratorias sobre el tema, un Especialista Comercial dará seguimiento a esta conversación apenas se desocupe.
+
+      Atentamente,
+      Asistente de IA de Koiosoft
+  whatsapp:
+    prefix: "Creo que con la información que hemos revisado hasta ahora podemos llegar a una conclusión exploratoria:"
+    suffix: |
+      Te invitamos a agendar una reunión directamente en https://koiosoft.com/agenda, dejándonos previamente tu correo electrónico por este chat.
+
+      Si tienes más preguntas o aclaratorias sobre el tema, un Especialista Comercial podrá unirse a esta conversación apenas se desocupe. Si prefieres no esperar, con el correo electrónico que nos suministres podrá comunicarse apenas pueda para continuar la indagatoria.
+  livechat:
+    prefix: "Creo que con la información que hemos revisado hasta ahora podemos llegar a una conclusión exploratoria:"
+    suffix: |
+      Te invitamos a agendar una reunión directamente en https://koiosoft.com/agenda, dejándonos previamente tu correo electrónico y número de WhatsApp por este chat.
+
+      Si tienes más preguntas o aclaratorias sobre el tema, un Especialista Comercial podrá unirse a esta conversación apenas se desocupe. Si prefieres no esperar, con los datos de contacto que nos suministres podrá comunicarse apenas pueda para continuar la indagatoria.
+
+en:
+  email:
+    prefix: "Based on the information reviewed so far, we can reach an exploratory conclusion:"
+    suffix: |
+      We invite you to schedule a meeting directly at https://koiosoft.com/agenda.
+
+      If you have any further questions or clarifications, a Commercial Specialist will follow up on this conversation as soon as they are available.
+
+      Best regards,
+      Koiosoft AI Assistant
+  whatsapp:
+    prefix: "Based on the information we have reviewed so far, we can reach an exploratory conclusion:"
+    suffix: |
+      We invite you to schedule a meeting directly at https://koiosoft.com/agenda, after leaving your email address in this chat.
+
+      If you have any further questions or clarifications, a Commercial Specialist can join this conversation as soon as they are available. If you prefer not to wait, they can reach out using the email you provide to continue the discovery.
+  livechat:
+    prefix: "Based on the information we have reviewed so far, we can reach an exploratory conclusion:"
+    suffix: |
+      We invite you to schedule a meeting directly at https://koiosoft.com/agenda, after leaving your email address and WhatsApp number in this chat.
+
+      If you have any further questions or clarifications, a Commercial Specialist can join this conversation as soon as they are available. If you prefer not to wait, they can reach out using the contact details you provide to continue the discovery.

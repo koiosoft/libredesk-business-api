@@ -38,6 +38,104 @@ def _text_of(message: dict[str, Any]) -> str:
     return ""
 
 
+_ES_WORDS = frozenset({
+    "el", "la", "los", "las", "de", "del", "que", "y", "en", "un", "una",
+    "por", "para", "con", "no", "si", "sí", "como", "pero", "más", "mas",
+    "este", "esta", "estoy", "hola", "gracias", "buenos", "buenas", "sobre",
+})
+_EN_WORDS = frozenset({
+    "the", "and", "is", "are", "to", "of", "in", "for", "with", "that",
+    "this", "we", "you", "your", "our", "can", "would", "have", "hello",
+    "hi", "thanks", "thank", "about", "what", "how", "need", "looking",
+})
+
+
+def _detect_language(text: str) -> str:
+    """Lightweight deterministic language detection ('en' or 'es')."""
+    if not text:
+        return "es"
+    if any(ch in text for ch in "áéíóúñÁÉÍÓÚÑ¿¡"):
+        return "es"
+    words = [w.strip(".,!?;:()[]{}\"'").lower() for w in text.split()]
+    es_hits = sum(1 for w in words if w in _ES_WORDS)
+    en_hits = sum(1 for w in words if w in _EN_WORDS)
+    return "en" if en_hits > es_hits else "es"
+
+
+_FORCE_CLOSE_COPY: dict[str, dict[str, tuple[str, str]]] = {
+    "es": {
+        "email": (
+            "Considero que con la información revisada hasta ahora podemos "
+            "llegar a una conclusión exploratoria:",
+            "Le invitamos a agendar directamente una reunión en "
+            "https://koiosoft.com/agenda.\n\n"
+            "Si tiene más preguntas o aclaratorias sobre el tema, un "
+            "Especialista Comercial dará seguimiento a esta conversación "
+            "apenas se desocupe.\n\n"
+            "Atentamente,\nAsistente de IA de Koiosoft",
+        ),
+        "whatsapp": (
+            "Creo que con la información que hemos revisado hasta ahora "
+            "podemos llegar a una conclusión exploratoria:",
+            "Te invitamos a agendar una reunión directamente en "
+            "https://koiosoft.com/agenda, dejándonos previamente tu correo "
+            "electrónico por este chat.\n\n"
+            "Si tienes más preguntas o aclaratorias sobre el tema, un "
+            "Especialista Comercial podrá unirse a esta conversación apenas "
+            "se desocupe. Si prefieres no esperar, con el correo electrónico "
+            "que nos suministres podrá comunicarse apenas pueda para continuar "
+            "la indagatoria.",
+        ),
+        "livechat": (
+            "Creo que con la información que hemos revisado hasta ahora "
+            "podemos llegar a una conclusión exploratoria:",
+            "Te invitamos a agendar una reunión directamente en "
+            "https://koiosoft.com/agenda, dejándonos previamente tu correo "
+            "electrónico y número de WhatsApp por este chat.\n\n"
+            "Si tienes más preguntas o aclaratorias sobre el tema, un "
+            "Especialista Comercial podrá unirse a esta conversación apenas "
+            "se desocupe. Si prefieres no esperar, con los datos de contacto "
+            "que nos suministres podrá comunicarse apenas pueda para continuar "
+            "la indagatoria.",
+        ),
+    },
+    "en": {
+        "email": (
+            "Based on the information reviewed so far, we can reach an "
+            "exploratory conclusion:",
+            "We invite you to schedule a meeting directly at "
+            "https://koiosoft.com/agenda.\n\n"
+            "If you have any further questions or clarifications, a "
+            "Commercial Specialist will follow up on this conversation "
+            "as soon as they are available.\n\n"
+            "Best regards,\nKoiosoft AI Assistant",
+        ),
+        "whatsapp": (
+            "Based on the information we have reviewed so far, we can reach "
+            "an exploratory conclusion:",
+            "We invite you to schedule a meeting directly at "
+            "https://koiosoft.com/agenda, after leaving your email address "
+            "in this chat.\n\n"
+            "If you have any further questions or clarifications, a "
+            "Commercial Specialist can join this conversation as soon as "
+            "they are available. If you prefer not to wait, they can reach "
+            "out using the email you provide to continue the discovery.",
+        ),
+        "livechat": (
+            "Based on the information we have reviewed so far, we can reach "
+            "an exploratory conclusion:",
+            "We invite you to schedule a meeting directly at "
+            "https://koiosoft.com/agenda, after leaving your email address "
+            "and WhatsApp number in this chat.\n\n"
+            "If you have any further questions or clarifications, a "
+            "Commercial Specialist can join this conversation as soon as "
+            "they are available. If you prefer not to wait, they can reach "
+            "out using the contact details you provide to continue the discovery.",
+        ),
+    },
+}
+
+
 def _count_bot_turns(
     messages: list[dict[str, Any]],
     bot_user_id: int | None,
@@ -366,7 +464,23 @@ class EnforcementPipeline:
             return {**base, "outcome": "ignored", "reason": f"no_prefix_for_channel:{channel}",
                     "choice": decision_choice}
 
-        html_body = composer.with_prefix(prefix, safe_body)
+        if force_close:
+            lang = _detect_language(f"{customer} {agent_text}")
+            variant = (
+                "email" if channel == "email"
+                else "whatsapp" if assistant_id == 3
+                else "livechat"
+            )
+            copy_map = getattr(self._rules, "force_close_copy", {}) or {}
+            fc_prefix, fc_suffix = (
+                copy_map.get(lang, {}).get(variant)
+                or copy_map.get("es", {}).get(variant)
+                or ("", "")
+            )
+            body = f"{safe_body}\n\n{fc_suffix}".strip() if fc_suffix else safe_body
+            html_body = composer.with_prefix(fc_prefix, body) if fc_prefix else body
+        else:
+            html_body = composer.with_prefix(prefix, safe_body)
 
         to = _recipients_for(payload, messages)
         if not to:

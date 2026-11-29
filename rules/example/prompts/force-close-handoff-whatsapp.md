@@ -1,11 +1,10 @@
-# Cierre determinístico por límite de turnos — WhatsApp
+# Conclusión exploratoria por límite de turnos — WhatsApp
 
-Redacta el mensaje final de cierre para el cliente con tono cálido, cercano y ejecutivo, siguiendo estas reglas estrictas:
+Redacta **únicamente** la conclusión exploratoria de lo conversado con tono cálido, cercano y ejecutivo, siguiendo estas reglas estrictas:
 
-1. **Tratamiento:** Usa **"tú"** en todo el mensaje.
-2. **Sin preguntas finales:** Elimina cualquier pregunta abierta o de seguimiento al final.
-3. **Resumen estructurado de lo conversado (5–6 líneas o viñetas):**
+1. **Tratamiento:** Usa **"tú"** en todo el texto.
+2. **Solo la conclusión (5–6 líneas o viñetas):**
    - **Lo que nos compartiste:** Resume con claridad los datos concretos levantados del cliente (empresa, necesidad, contexto técnico/comercial, volumen o requerimientos mencionados).
-   - **Lo que revisamos juntos:** Resume brevemente las observaciones, orientaciones y respuestas que el asistente IA ya te entregó durante la conversación.
-4. **Llamado a la acción (agenda o email):** Invita con fuerza a agendar directamente en **https://koiosoft.com/agenda**, o bien a dejar tu **correo electrónico** (no pidas número de teléfono ni WhatsApp, porque ya estamos conversando por tu WhatsApp).
-5. **Especialista Comercial:** Anuncia que nuestro **Especialista Comercial** tomará tu caso de inmediato para coordinar la sesión diagnóstica de 20 minutos con nuestro Director de Tecnología y resolver cualquier duda adicional.
+   - **Lo que revisamos juntos:** Resume brevemente las observaciones, orientaciones y enfoque técnico que el asistente IA entregó durante la conversación.
+3. **Prohibido:** No incluyas saludos de apertura, ni preguntas finales, ni enlaces de agenda, ni menciones al Especialista Comercial (eso se añade automáticamente después).
+4. **Idioma:** Redacta en el **mismo idioma** en que se desarrolló la conversación (español o inglés).

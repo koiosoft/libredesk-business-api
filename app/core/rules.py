@@ -83,6 +83,8 @@ class Rules:
     post_actions: dict[str, str] = field(default_factory=dict)
     # Snippet ids declared per option (YAML `snippets:`); empty for most sets.
     option_snippets: dict[str, tuple[int, ...]] = field(default_factory=dict)
+    # Optional bilingual prefix/suffix per channel for deterministic max_turns close.
+    force_close_copy: dict[str, dict[str, tuple[str, str]]] = field(default_factory=dict)
 
     def snippet_ids(self, choice: str | None) -> tuple[int, ...]:
         """Knowledge-base snippet ids an option requires the models to honor.
@@ -344,10 +346,27 @@ def load_rules(rules_dir: Path | str = "rules") -> Rules:
         digest.update(b"\0")
     full = digest.hexdigest()
 
+    force_close_copy: dict[str, dict[str, tuple[str, str]]] = {}
+    fc_path = base / "force-close-copy.yaml"
+    if fc_path.exists():
+        fc_raw = _read_yaml(fc_path)
+        for lang, variants in fc_raw.items():
+            if not isinstance(variants, dict):
+                continue
+            force_close_copy[str(lang)] = {
+                str(v): (
+                    str((cfg or {}).get("prefix") or "").strip(),
+                    str((cfg or {}).get("suffix") or "").strip(),
+                )
+                for v, cfg in variants.items()
+                if isinstance(cfg, dict)
+            }
+
     rules = Rules(
         question_instructions=instructions,
         post_actions=post_actions,
         option_snippets=option_snippets,
+        force_close_copy=force_close_copy,
         options=options,
         agents=agents,
         rules_hash=full[:12],
