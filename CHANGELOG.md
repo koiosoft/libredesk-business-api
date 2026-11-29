@@ -1,6 +1,10 @@
 # Changelog
 
-## [0.5.0] - 2026-11-29
+## [0.6.0] - 2026-11-29
+### Changed
+- **Release v0.6.0**:
+  - **Bilingual Force-Close Messaging:** Extended Rules to parse force-close copy from YAML files; added language detection heuristic (`en`/`es`); updated `EnforcementPipeline` to append language- and channel-specific headers and footers during force-close; refactored handoff prompts to generate only summary content, leaving formatting to deterministic copy logic; standardized agent prefixes.
+  - **Retry Logic for Prompt Generation:** Introduced configurable retry loop for AI prompt completion (up to 3 attempts when `force_close` active); updated fallback response text; optimized resource usage by terminating retry on successful generation.
 ### Changed
 - **Release v0.5.0**: - **Pipeline Enforcement:** Added `max_turns` evaluation into `EnforcementPipeline`; when limit met, bypasses JEV classifier and executes forced handoff.
 - **State Tracking:** Refactored handoff storage to persist escalation reason (`"max_turns"` vs `"generic"`).
