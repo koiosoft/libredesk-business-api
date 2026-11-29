@@ -412,8 +412,13 @@ class EnforcementPipeline:
                 # D8/G9: the variable is required in production; without it the
                 # first ai_prompts row is used and the omission lands in logs.
                 prompt_key = await self._libredesk.first_prompt_key()
-            generated = (await self._libredesk.complete(prompt_key, prompt)
-                         if prompt_key else None)
+            attempts = 3 if force_close else 1
+            generated = None
+            for _attempt in range(attempts):
+                generated = (await self._libredesk.complete(prompt_key, prompt)
+                             if prompt_key else None)
+                if generated:
+                    break
         if not generated:
             if force_close:
                 log.warning(
@@ -430,10 +435,8 @@ class EnforcementPipeline:
                     )
                 else:
                     generated = (
-                        "Nuestro Especialista Comercial tomará tu caso para coordinar la "
-                        "sesión diagnóstica de 20 minutos con nuestro Director de Tecnología. "
-                        "Puedes agendar directamente en https://koiosoft.com/agenda o dejarnos "
-                        "tus datos de contacto por aquí."
+                        "Hemos recopilado la información clave de tu requerimiento "
+                        "para avanzar con el diagnóstico."
                     )
             else:
                 return {**base, "outcome": "failed", "reason": "generation_empty",
