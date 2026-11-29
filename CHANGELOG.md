@@ -1,8 +1,12 @@
 # Changelog
 
-## [0.4.0] - 2026-11-18
+## [0.5.0] - 2026-11-29
 ### Changed
-- **Release v0.4.0**: ### Added
+- **Release v0.5.0**: - **Pipeline Enforcement:** Added `max_turns` evaluation into `EnforcementPipeline`; when limit met, bypasses JEV classifier and executes forced handoff.
+- **State Tracking:** Refactored handoff storage to persist escalation reason (`"max_turns"` vs `"generic"`).
+- **Rules & Configuration:** Extended `AgentRule` model to parse `handoff_team_id` and resolve `close_prompt` Markdown paths from disk.
+- **Webhook Integration:** Updated handlers to correlate assignment events with `max_turns` reasons.
+- **Prompts & Templates:** Added structured Markdown templates for Email, LiveChat, and WhatsApp channels.
 
 - feat(jev): add LRU-bounded closed-conversation guard, multi-action support via env vars, strict non-repetition rule, and lifecycle state tracking
 - feat(jev): introduce opt-in multi-action composition for decision corrections with configurable probability threshold
